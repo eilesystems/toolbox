@@ -28,6 +28,9 @@
         $path = ''
         while ($true) {
             Write-Host ''
+            # Macs store some letters in two parts (accents, Japanese voiced marks). rclone lists
+            # iCloud names that way but only finds them in the one-part form, so convert to that.
+            $path = $path.Normalize([Text.NormalizationForm]::FormC)
             Write-Host "iCloud Drive/$path" -ForegroundColor Cyan
             $items = @(rclone lsf "icloud:$path")
             if ($LASTEXITCODE -ne 0) {
