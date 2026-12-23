@@ -18,6 +18,8 @@
   td.desc { font-family: system-ui, sans-serif; }
   td.date, .size { white-space: nowrap; }
   .size { text-align: right; }
+  td.name { white-space: nowrap; }
+  a.alt { font-weight: 400; }
   a { display: inline-block; padding: 6px 0; color: #0b6b3a; font-weight: 700; }
   a:hover { color: #064a27; }
   p { color: #63655f; font-size: 13px; }
@@ -35,16 +37,10 @@
 
         <!-- To add a script: upload it next to this page, copy one <tr> block, edit it -->
         <tr>
-          <td><a href="Update-Windows.ps1" download>Update-Windows.ps1</a></td>
+          <td class="name"><a href="Update-Windows.ps1" download>Update-Windows.ps1</a> &middot; <a class="alt" href="Remove-UpdateTool.ps1" download>remove tool</a></td>
           <td class="desc">Updates Windows until nothing is left</td>
           <td class="date">2026-12-23</td>
           <td class="size">23 KB</td>
-        </tr>
-        <tr>
-          <td><a href="Remove-UpdateTool.ps1" download>Remove-UpdateTool.ps1</a></td>
-          <td class="desc">Cleans up after an unfinished Update-Windows run</td>
-          <td class="date">2026-12-23</td>
-          <td class="size">3 KB</td>
         </tr>
 
       </tbody>
