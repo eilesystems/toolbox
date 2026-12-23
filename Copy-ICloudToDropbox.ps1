@@ -23,6 +23,57 @@
         return $Default
     }
 
+    # Browse iCloud Drive by number. Returns the chosen folder path, or $null to quit.
+    function Select-ICloudFolder {
+        $path = ''
+        while ($true) {
+            Write-Host ''
+            Write-Host "iCloud Drive/$path" -ForegroundColor Cyan
+            $items = @(rclone lsf "icloud:$path")
+            if ($LASTEXITCODE -ne 0) {
+                if ($path) {
+                    Write-Host 'Could not open that folder. Going back to the top.' -ForegroundColor Red
+                    $path = ''
+                    continue
+                }
+                throw "Could not read iCloud Drive. The sign-in lasts 30 days: run 'rclone config reconnect icloud:', then this script again."
+            }
+            $folders = @($items | Where-Object { $_.EndsWith('/') } | ForEach-Object { $_.TrimEnd('/') })
+            $files = @($items | Where-Object { -not $_.EndsWith('/') })
+
+            for ($i = 0; $i -lt $folders.Count; $i++) { Write-Host ('  {0,3}. {1}' -f ($i + 1), $folders[$i]) }
+            if ($folders.Count -eq 0) { Write-Host '  (no folders in here)' }
+            if ($files.Count -gt 0) {
+                Write-Host "  Files here: $($files.Count)" -ForegroundColor DarkGray
+                $files | Select-Object -First 5 | ForEach-Object { Write-Host "       $_" -ForegroundColor DarkGray }
+                if ($files.Count -gt 5) { Write-Host '       ...' -ForegroundColor DarkGray }
+            }
+
+            Write-Host ''
+            $help = 'Number = open'
+            if ($path) { $help += ', C = copy this folder, B = back' }
+            $answer = (Read-Host "$help, P = type a path, Q = quit").Trim()
+
+            if ($answer -eq 'q') { return $null }
+            if ($answer -eq 'c' -and $path) { return $path }
+            if ($answer -eq 'b' -and $path) {
+                $cut = $path.LastIndexOf('/')
+                if ($cut -lt 0) { $path = '' } else { $path = $path.Substring(0, $cut) }
+                continue
+            }
+            if ($answer -eq 'p') {
+                $path = (Read-Host 'Path, e.g. Documents/Videos').Trim().Trim('/')
+                continue
+            }
+            $number = 0
+            if ([int]::TryParse($answer, [ref]$number) -and $number -ge 1 -and $number -le $folders.Count) {
+                if ($path) { $path = "$path/$($folders[$number - 1])" } else { $path = $folders[$number - 1] }
+                continue
+            }
+            Write-Host 'Not one of the choices. Try again.' -ForegroundColor Yellow
+        }
+    }
+
     try {
         # Folder names in Japanese need UTF-8
         try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { Write-Verbose 'No console.' }
@@ -67,14 +118,8 @@
         }
 
         # ---- 3. Choose folders ----
-        Write-Host ''
-        Write-Host 'Folders in iCloud Drive:' -ForegroundColor Cyan
-        rclone lsf icloud: --dirs-only | ForEach-Object { Write-Host "  $($_.TrimEnd('/'))" }
-        if ($LASTEXITCODE -ne 0) {
-            throw "Could not read iCloud Drive. The sign-in lasts 30 days: run 'rclone reconnect icloud:', then this script again."
-        }
-        $from = ''
-        while (-not $from) { $from = (Read-Host 'iCloud Drive folder to copy').Trim().Trim('/') }
+        $from = Select-ICloudFolder
+        if (-not $from) { return }
         $to = (Read-Default 'Dropbox folder to copy into' $from).Trim('/')
         $source = "icloud:$from"
         $target = "dropbox:$to"
