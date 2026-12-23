@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>toolbox</title>
+<style>
+  body { margin: 0; padding: 64px 24px; background: #fafaf9; color: #1c1d1b;
+         font: 14px/1.5 ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace; }
+  main { max-width: 820px; margin: 0 auto; }
+  h1 { margin: 0 0 28px; font-size: 22px; }
+  .box { overflow-x: auto; background: #fff; border: 1px solid #dededa; }
+  table { width: 100%; min-width: 640px; border-collapse: collapse; text-align: left; }
+  th, td { padding: 12px 16px; border-bottom: 1px solid #dededa; }
+  th { color: #63655f; font-weight: 500; }
+  tbody tr:last-child td { border-bottom: 0; }
+  tbody tr:hover { background: #f3f7f4; }
+  td.desc { font-family: system-ui, sans-serif; }
+  td.date, .size { white-space: nowrap; }
+  .size { text-align: right; }
+  a { display: inline-block; padding: 6px 0; color: #0b6b3a; font-weight: 700; }
+  a:hover { color: #064a27; }
+  p { color: #63655f; font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>/toolbox</h1>
+  <div class="box">
+    <table>
+      <thead>
+        <tr><th>Name</th><th>What it does</th><th>Updated</th><th class="size">Size</th></tr>
+      </thead>
+      <tbody>
+
+        <!-- To add a script: upload it next to this page, copy one <tr> block, edit it -->
+        <tr>
+          <td><a href="Update-Windows.ps1" download>Update-Windows.ps1</a></td>
+          <td class="desc">Updates Windows until nothing is left</td>
+          <td class="date">2026-12-23</td>
+          <td class="size">23 KB</td>
+        </tr>
+
+      </tbody>
+    </table>
+  </div>
+  <p>Click a name to download. Then right-click the file and choose Run with PowerShell.</p>
+</main>
+</body>
+</html>
