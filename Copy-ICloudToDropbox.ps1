@@ -14,7 +14,7 @@
 
     # The commit this version came from. A file can't hold its own commit number, so after
     # each change: commit it, put that commit's number here and in index.html, commit again.
-    $version = 'unstamped'
+    $version = '1b39325 (2026-12-24)'
     Write-Host "Copy-ICloudToDropbox, version $version" -ForegroundColor DarkGray
 
     # Dropbox refuses these system files, so leave them out everywhere
