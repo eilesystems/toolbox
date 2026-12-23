@@ -1,7 +1,8 @@
 <#
   Copy-ICloudToDropbox.ps1
   Copies an iCloud Drive folder to Dropbox with rclone. Installs rclone if it's missing.
-  It only copies and checks. It never deletes anything in iCloud Drive or Dropbox.
+  It never changes or deletes anything in iCloud Drive. In Dropbox, it only deletes if you
+  choose "Clear Dropbox folder", and then only the folder you picked.
 
   HOW TO RUN: right-click this file > Run with PowerShell. No administrator rights needed.
 
@@ -13,8 +14,11 @@
 
     # The commit this version came from. A file can't hold its own commit number, so after
     # each change: commit it, put that commit's number here and in index.html, commit again.
-    $version = 'b7fec6a (2026-12-24)'
+    $version = 'unstamped'
     Write-Host "Copy-ICloudToDropbox, version $version" -ForegroundColor DarkGray
+
+    # Dropbox refuses these system files, so leave them out everywhere
+    $skip = '--ignore-case', '--exclude', '.DS_Store', '--exclude', 'desktop.ini', '--exclude', 'Thumbs.db'
 
     function Test-Remote([string]$Name) {
         $remotes = @(rclone listremotes)
@@ -29,7 +33,7 @@
     }
 
     function Get-FolderSize([string]$Remote) {
-        $json = rclone size $Remote --json
+        $json = rclone size $Remote --json @skip
         if ($LASTEXITCODE -ne 0) { throw "Could not read $Remote. Check the folder name." }
         $result = "$json" | ConvertFrom-Json
         if ($result.count -eq 0) { throw "$Remote is empty, so there is nothing to copy." }
@@ -62,7 +66,7 @@
 
         # Files from an earlier run are already there. A folder that doesn't exist yet counts as 0.
         $there = 0
-        $json = rclone size $Target --json @quiet
+        $json = rclone size $Target --json @skip @quiet
         if ($LASTEXITCODE -eq 0) { $there = ("$json" | ConvertFrom-Json).bytes }
         $needed = [Math]::Max(0, $Size.bytes - $there)
 
@@ -83,6 +87,44 @@
         }
         Write-Host ('NOT ENOUGH SPACE: about {0:N2} GB short. The copy would stop partway.' -f (($needed - $free) / 1GB)) -ForegroundColor Red
         return ((Read-Host 'Continue anyway? (y/N)').Trim() -eq 'y')
+    }
+
+    # The only place in this script that deletes files. It takes a path inside Dropbox, never a
+    # full address, so there is no way to pass it iCloud. Every doubt means stop.
+    function Clear-DropboxFolder([string]$Folder, [string]$LogFolder) {
+        $parts = $Folder -split '[/\\]'
+        if (-not $Folder.Trim() -or $parts -contains '' -or $parts -contains '.' -or $parts -contains '..') {
+            Write-Host 'Stopped: this only clears a named folder, never your whole Dropbox.' -ForegroundColor Red
+            return
+        }
+        # Make sure the connection called "dropbox" really is Dropbox
+        $kind = @(rclone listremotes --long) | Where-Object { $_ -match '^dropbox:\s+dropbox\s*$' }
+        if (-not $kind) {
+            Write-Host 'Stopped: the connection called "dropbox" is not a Dropbox account.' -ForegroundColor Red
+            return
+        }
+
+        $quiet = '--log-file', (Join-Path $LogFolder 'clear-folder.log')
+        $json = rclone size "dropbox:$Folder" --json @quiet
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "Nothing to clear: Dropbox/$Folder does not exist yet, or could not be read." -ForegroundColor Yellow
+            return
+        }
+        $found = "$json" | ConvertFrom-Json
+
+        Write-Host ''
+        Write-Host 'This deletes a folder in DROPBOX, with everything in it:' -ForegroundColor Red
+        Write-Host "      Dropbox/$Folder/" -ForegroundColor Red
+        Write-Host ('      {0} files, {1:N2} GB' -f $found.count, ($found.bytes / 1GB)) -ForegroundColor Red
+        Write-Host '  iCloud Drive is not touched.'
+        Write-Host '  You can restore it on dropbox.com, under Deleted files, for 30 days or more.'
+        if ((Read-Host 'Type DELETE in capitals to go ahead. Anything else cancels').Trim() -cne 'DELETE') {
+            Write-Host 'Cancelled. Nothing was deleted.' -ForegroundColor Green
+            return
+        }
+        rclone purge "dropbox:$Folder"
+        if ($LASTEXITCODE -eq 0) { Write-Host 'Dropbox folder cleared. Choose 2 to start a fresh copy.' -ForegroundColor Green }
+        else { Write-Host 'Could not delete everything. See the error above, then try again.' -ForegroundColor Red }
     }
 
     # Browse iCloud Drive by number. Returns the chosen folder path, or $null to quit.
@@ -214,9 +256,11 @@
             Write-Host '  3. Check                   compares names and sizes'
             Write-Host '  4. Full check              compares contents, downloads everything from both'
             Write-Host '  5. Remove iCloud sign-in   from this PC only, when you are done'
-            $choice = (Read-Host 'Choose 1 to 5 (Q to quit)').Trim().ToLower()
+            Write-Host '  6. Clear Dropbox folder    deletes the copy in Dropbox, never iCloud Drive'
+            $choice = (Read-Host 'Choose 1 to 6 (Q to quit)').Trim().ToLower()
             if ($choice -eq 'q') { return }
-            if ($choice -notin '1', '2', '3', '4', '5') { continue }
+            if ($choice -notin '1', '2', '3', '4', '5', '6') { continue }
+            if ($choice -eq '6') { Clear-DropboxFolder $to $logFolder; continue }
 
             if ($choice -eq '5') {
                 rclone config delete icloud
@@ -229,16 +273,21 @@
             $logging = '--progress', '--log-file', $log, '--log-level', 'INFO'
 
             if ($choice -eq '1') {
-                rclone copy $source $target --dry-run
+                rclone copy $source $target --dry-run @skip
                 if ($LASTEXITCODE -eq 0) { Write-Host 'Preview only. Nothing was copied.' -ForegroundColor Green }
                 else { Write-Host 'Preview failed. See the error above.' -ForegroundColor Red }
             }
             elseif ($choice -eq '2') {
+                Write-Host 'How many files at once?' -ForegroundColor Cyan
+                Write-Host '   4   slow connection'
+                Write-Host '   8   good for most'
+                Write-Host '  16   fast network, such as a cloud VM. Go back to 8 if you see too_many_requests'
+                do { $files = Read-Default '4, 8 or 16' '8' } until ($files -in '4', '8', '16')
                 $limit = (Read-Host 'Speed limit, e.g. 4M (Enter for none)').Trim()
                 $extra = @()
                 if ($limit) { $extra = '--bwlimit', $limit }
                 Write-Host 'Keep the PC awake until this finishes.' -ForegroundColor Yellow
-                rclone copy $source $target --transfers 2 --checkers 4 --retries 5 --retries-sleep 30s --low-level-retries 20 @extra @logging
+                rclone copy $source $target --transfers $files --checkers 16 --retries 5 --retries-sleep 30s --low-level-retries 20 @skip @extra @logging
                 if ($LASTEXITCODE -eq 0) { Write-Host 'Copy finished. Now choose 3 to check it.' -ForegroundColor Green }
                 else { Write-Host 'Copy stopped with errors. Choose 2 again to continue.' -ForegroundColor Red }
                 Write-Host "Log: $log"
@@ -249,7 +298,7 @@
                 # iCloud Drive gives no checksums, so the quick check can only compare sizes
                 $how = '--size-only'
                 if ($choice -eq '4') { $how = '--download' }
-                rclone check $source $target --one-way $how @logging
+                rclone check $source $target --one-way $how @skip @logging
                 if ($LASTEXITCODE -eq 0) { Write-Host 'OK: every file matches.' -ForegroundColor Green }
                 else { Write-Host 'NOT OK: files are missing or different. Do not delete anything from iCloud Drive.' -ForegroundColor Red }
                 Write-Host "Log: $log"
