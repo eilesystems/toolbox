@@ -22,6 +22,8 @@
   a.alt { font-weight: 400; }
   a { display: inline-block; padding: 6px 0; color: #0b6b3a; font-weight: 700; }
   a:hover { color: #064a27; }
+  code { display: block; margin-top: 4px; color: #63655f; font: 12px/1.5 ui-monospace, Consolas, Menlo, monospace;
+         overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
   p { color: #63655f; font-size: 13px; }
 </style>
 </head>
@@ -43,10 +45,24 @@
           <td class="size">23 KB</td>
         </tr>
 
+        <tr>
+          <td class="name"><a href="Setup-TestLab.ps1" download>Setup-TestLab.ps1</a></td>
+          <td class="desc">Sets up a PC for the test lab (Basics or Full)<code>irm https://raw.githubusercontent.com/shiba23115/toolbox/main/Setup-TestLab.ps1 | iex</code></td>
+          <td class="date">2026-12-23</td>
+          <td class="size">10 KB</td>
+        </tr>
+
+        <tr>
+          <td class="name"><a href="Copy-ICloudToDropbox.ps1" download>Copy-ICloudToDropbox.ps1</a></td>
+          <td class="desc">Installs rclone and copies an iCloud Drive folder to Dropbox<code>irm https://raw.githubusercontent.com/shiba23115/toolbox/main/Copy-ICloudToDropbox.ps1 | iex</code></td>
+          <td class="date">2026-12-23</td>
+          <td class="size">8 KB</td>
+        </tr>
+
       </tbody>
     </table>
   </div>
-  <p>Click a name to download. Then right-click the file and choose Run with PowerShell.</p>
+  <p>Click a name to download. Then right-click the file and choose Run with PowerShell.<br>Or, where a row has an <b>irm</b> line, paste it into a PowerShell window.</p>
 </main>
 </body>
 </html>
