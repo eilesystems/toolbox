@@ -11,6 +11,11 @@
 & {
     $ErrorActionPreference = 'Stop'
 
+    # The commit this version came from. A file can't hold its own commit number, so after
+    # each change: commit it, put that commit's number here and in index.html, commit again.
+    $version = 'unstamped'
+    Write-Host "Copy-ICloudToDropbox, version $version" -ForegroundColor DarkGray
+
     function Test-Remote([string]$Name) {
         $remotes = @(rclone listremotes)
         if ($LASTEXITCODE -ne 0) { throw "rclone could not read its settings. Run 'rclone config' to see why." }
