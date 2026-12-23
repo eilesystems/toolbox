@@ -13,7 +13,7 @@
 
     # The commit this version came from. A file can't hold its own commit number, so after
     # each change: commit it, put that commit's number here and in index.html, commit again.
-    $version = 'unstamped'
+    $version = 'b7fec6a (2026-12-24)'
     Write-Host "Copy-ICloudToDropbox, version $version" -ForegroundColor DarkGray
 
     function Test-Remote([string]$Name) {
