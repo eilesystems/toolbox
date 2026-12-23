@@ -23,6 +23,63 @@
         return $Default
     }
 
+    function Get-FolderSize([string]$Remote) {
+        $json = rclone size $Remote --json
+        if ($LASTEXITCODE -ne 0) { throw "Could not read $Remote. Check the folder name." }
+        $result = "$json" | ConvertFrom-Json
+        if ($result.count -eq 0) { throw "$Remote is empty, so there is nothing to copy." }
+        return $result
+    }
+
+    # Explains where the copy will go, using the folder that was picked. Returns the Dropbox path.
+    function Read-DropboxFolder([string]$Picked) {
+        $name = $Picked.Substring($Picked.LastIndexOf('/') + 1)
+        $other = $name
+        if ($other -eq $Picked) { $other = "Backup/$name" }
+
+        Write-Host ''
+        Write-Host 'Where should it go in Dropbox?' -ForegroundColor Cyan
+        Write-Host '  Press Enter to keep the same path:'
+        Write-Host "      Dropbox/$Picked/" -ForegroundColor Green
+        Write-Host "  Or type a different one. For example, $other gives you:"
+        Write-Host "      Dropbox/$other/" -ForegroundColor Green
+        Write-Host '  Subfolders and file names stay the same. Missing folders are created.'
+        Write-Host '  Give the same answer every time you run this, or everything is uploaded again.'
+
+        $answer = (Read-Default 'Dropbox folder' $Picked) -replace '^/*Dropbox/', ''
+        return $answer.Trim('/').Normalize([Text.NormalizationForm]::FormC)
+    }
+
+    # Compares what is left to upload with the free space. Returns $false if the user stops.
+    function Test-DropboxSpace($Size, [string]$Target, [string]$LogFolder) {
+        Write-Host 'Checking Dropbox space...'
+        $quiet = '--log-file', (Join-Path $LogFolder 'space-check.log')
+
+        # Files from an earlier run are already there. A folder that doesn't exist yet counts as 0.
+        $there = 0
+        $json = rclone size $Target --json @quiet
+        if ($LASTEXITCODE -eq 0) { $there = ("$json" | ConvertFrom-Json).bytes }
+        $needed = [Math]::Max(0, $Size.bytes - $there)
+
+        $free = $null
+        $json = rclone about dropbox: --json @quiet
+        if ($LASTEXITCODE -eq 0) { $free = ("$json" | ConvertFrom-Json).free }
+        if ($null -eq $free) {
+            Write-Host 'Dropbox did not report its free space. Check it on dropbox.com before you copy.' -ForegroundColor Yellow
+            return $true
+        }
+
+        Write-Host ('  Already in that folder:  {0,10:N2} GB' -f ($there / 1GB))
+        Write-Host ('  Left to upload, about:   {0,10:N2} GB' -f ($needed / 1GB))
+        Write-Host ('  Free in Dropbox:         {0,10:N2} GB' -f ($free / 1GB))
+        if ($needed -le $free) {
+            Write-Host 'OK: it fits.' -ForegroundColor Green
+            return $true
+        }
+        Write-Host ('NOT ENOUGH SPACE: about {0:N2} GB short. The copy would stop partway.' -f (($needed - $free) / 1GB)) -ForegroundColor Red
+        return ((Read-Host 'Continue anyway? (y/N)').Trim() -eq 'y')
+    }
+
     # Browse iCloud Drive by number. Returns the chosen folder path, or $null to quit.
     function Select-ICloudFolder {
         $path = ''
@@ -123,18 +180,26 @@
         # ---- 3. Choose folders ----
         $from = Select-ICloudFolder
         if (-not $from) { return }
-        $to = (Read-Default 'Dropbox folder to copy into' $from).Trim('/')
+        $to = Read-DropboxFolder $from
         $source = "icloud:$from"
         $target = "dropbox:$to"
-
-        $json = rclone size $source --json
-        if ($LASTEXITCODE -ne 0) { throw "Could not read $source. Check the folder name." }
-        $size = "$json" | ConvertFrom-Json
-        if ($size.count -eq 0) { throw "$source is empty, so there is nothing to copy." }
-        Write-Host ("{0} files, {1:N1} GB: {2} -> {3}" -f $size.count, ($size.bytes / 1GB), $source, $target) -ForegroundColor Green
+        Write-Host ''
+        Write-Host "iCloud Drive/$from -> Dropbox/$to" -ForegroundColor Green
 
         $logFolder = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'rclone-logs'
         New-Item -ItemType Directory -Path $logFolder -Force | Out-Null
+
+        # Size and space check. Can be skipped, because counting a big folder is slow
+        $size = $null
+        $answer = (Read-Host 'Check the folder size and free space in Dropbox? (Enter = yes, S = skip)').Trim()
+        if ($answer -eq 's') {
+            Write-Host 'Skipped. If Dropbox fills up, the copy stops with an error.' -ForegroundColor Yellow
+        } else {
+            Write-Host 'Counting files in iCloud Drive. A big folder can take a few minutes...'
+            $size = Get-FolderSize $source
+            Write-Host ('  Files: {0}   Size: {1:N2} GB' -f $size.count, ($size.bytes / 1GB))
+            if (-not (Test-DropboxSpace $size $target $logFolder)) { return }
+        }
 
         # ---- 4. Menu ----
         while ($true) {
@@ -174,6 +239,8 @@
                 Write-Host "Log: $log"
             }
             else {
+                # An empty folder would always "match", so make sure there is something to compare
+                if (-not $size) { $size = Get-FolderSize $source }
                 # iCloud Drive gives no checksums, so the quick check can only compare sizes
                 $how = '--size-only'
                 if ($choice -eq '4') { $how = '--download' }
