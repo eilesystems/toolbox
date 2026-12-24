@@ -6,6 +6,8 @@
 
   HOW TO RUN: right-click this file > Run with PowerShell. No administrator rights needed.
 
+  "Copy" checks Dropbox against iCloud Drive before and after, and replaces files that don't match.
+
   rclone keeps your Apple sign-in in rclone.conf, hidden but not encrypted.
   Choose "Remove iCloud sign-in" in the menu when you're done.
 #>
@@ -14,7 +16,7 @@
 
     # The commit this version came from. A file can't hold its own commit number, so after
     # each change: commit it, put that commit's number here and in index.html, commit again.
-    $version = '1b39325 (2026-12-24)'
+    $version = 'unstamped'
     Write-Host "Copy-ICloudToDropbox, version $version" -ForegroundColor DarkGray
 
     # Dropbox refuses these system files, so leave them out everywhere
@@ -87,6 +89,53 @@
         }
         Write-Host ('NOT ENOUGH SPACE: about {0:N2} GB short. The copy would stop partway.' -f (($needed - $free) / 1GB)) -ForegroundColor Red
         return ((Read-Host 'Continue anyway? (y/N)').Trim() -eq 'y')
+    }
+
+    # Compares every file in iCloud Drive with Dropbox. Only reads, never changes anything.
+    # Full:  compares contents. Dropbox keeps a fingerprint of every file. rclone reads the file from
+    #        iCloud Drive, works out the same fingerprint and compares. Files it has already read on
+    #        this PC, during a copy or a check, are remembered and not read again.
+    # Quick: compares names and sizes only.
+    function Compare-Folders([string]$From, [string]$To, [bool]$Full, [string]$LogFolder) {
+        $base = Join-Path $LogFolder ('check-{0}' -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+        $lists = '--match', "$base-same.txt", '--differ', "$base-different.txt", '--missing-on-dst', "$base-missing.txt", '--error', "$base-unreadable.txt"
+        if ($Full) { $left = "icloudcheck:$From"; $how = '--hasher-auto-size', '1P' }
+        else { $left = "icloud:$From"; $how = @('--size-only') }
+        rclone check $left "dropbox:$To" --one-way --checkers 8 @how @skip @lists --progress --log-file "$base.log" --log-level NOTICE | Out-Host
+        $code = $LASTEXITCODE
+
+        $r = @{ Log = "$base.log" }
+        foreach ($name in 'same', 'different', 'missing', 'unreadable') {
+            $r[$name] = @(if (Test-Path -LiteralPath "$base-$name.txt") { Get-Content -LiteralPath "$base-$name.txt" -Encoding UTF8 | Where-Object { $_ } })
+        }
+        # A file whose fingerprint couldn't be compared must never count as good
+        $r.unproven = [bool]((Test-Path -LiteralPath $r.Log) -and (Select-String -LiteralPath $r.Log -Pattern 'could not be checked' -Quiet))
+        $problems = $r.different.Count + $r.missing.Count + $r.unreadable.Count
+        $r.ok = ($code -eq 0 -and $problems -eq 0 -and $r.same.Count -gt 0 -and -not $r.unproven)
+        $r.failed = ($code -ne 0 -and $problems -eq 0 -and -not $r.unproven)
+        return $r
+    }
+
+    function Show-Comparison($Result, [bool]$Full) {
+        $word = 'same size'
+        if ($Full) { $word = 'same contents' }
+        Write-Host ('  Match ({0}):  {1}' -f $word, $Result.same.Count)
+        Write-Host ('  Different:              {0}' -f $Result.different.Count)
+        Write-Host ('  Not in Dropbox:         {0}' -f $Result.missing.Count)
+        Write-Host ('  Could not be read:      {0}' -f $Result.unreadable.Count)
+        @($Result.different) + @($Result.unreadable) | Select-Object -First 10 | ForEach-Object { Write-Host "      $_" -ForegroundColor Yellow }
+        if ($Result.unproven) { Write-Host '  Some files could not be read, so their contents are not proven. They may be counted as a match above.' -ForegroundColor Red }
+        if ($Result.failed) { Write-Host '  The check itself did not finish.' -ForegroundColor Red }
+        Write-Host "  Log: $($Result.Log)" -ForegroundColor DarkGray
+    }
+
+    # Uploads the listed files again, even if they look the same. Dropbox keeps the old version until
+    # the new one has fully arrived.
+    function Repair-Files([string]$From, [string]$To, $Names, [string]$LogFolder) {
+        $list = Join-Path $LogFolder ('repair-{0}.txt' -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+        $lines = [string[]]@($Names | ForEach-Object { $_.Normalize([Text.NormalizationForm]::FormC) })
+        [IO.File]::WriteAllLines($list, $lines, (New-Object Text.UTF8Encoding $false))
+        rclone copy "icloudcheck:$From" "dropbox:$To" --files-from-raw $list --ignore-times --transfers 4 --retries 5 --retries-sleep 30s --low-level-retries 20 --progress --log-file "$list.log" --log-level INFO | Out-Host
     }
 
     # The only place in this script that deletes files. It takes a path inside Dropbox, never a
@@ -200,6 +249,13 @@
         }
         Write-Host "OK: $(@(rclone version)[0])" -ForegroundColor Green
 
+        # A second view of icloud: that remembers each file's Dropbox-style fingerprint. Made for this
+        # window only, and nothing is written to rclone.conf.
+        $env:RCLONE_CONFIG_ICLOUDCHECK_TYPE = 'hasher'
+        $env:RCLONE_CONFIG_ICLOUDCHECK_REMOTE = 'icloud:'
+        $env:RCLONE_CONFIG_ICLOUDCHECK_HASHES = 'dropbox'
+        $env:RCLONE_CONFIG_ICLOUDCHECK_MAX_AGE = 'off'
+
         # ---- 2. Sign in to both services ----
         if (-not (Test-Remote 'icloud')) {
             Write-Host ''
@@ -252,9 +308,9 @@
         while ($true) {
             Write-Host ''
             Write-Host '  1. Preview                 shows what would be copied'
-            Write-Host '  2. Copy                    skips files already copied'
-            Write-Host '  3. Check                   compares names and sizes'
-            Write-Host '  4. Full check              compares contents, downloads everything from both'
+            Write-Host '  2. Copy                    checks before, copies, repairs, checks after'
+            Write-Host '  3. Quick check             compares names and sizes'
+            Write-Host '  4. Full check              compares contents, reads files from iCloud Drive once'
             Write-Host '  5. Remove iCloud sign-in   from this PC only, when you are done'
             Write-Host '  6. Clear Dropbox folder    deletes the copy in Dropbox, never iCloud Drive'
             $choice = (Read-Host 'Choose 1 to 6 (Q to quit)').Trim().ToLower()
@@ -278,6 +334,12 @@
                 else { Write-Host 'Preview failed. See the error above.' -ForegroundColor Red }
             }
             elseif ($choice -eq '2') {
+                Write-Host 'How should it check your files, before and after?' -ForegroundColor Cyan
+                Write-Host '   F   Full: compares contents. The only way to prove nothing is corrupted.'
+                Write-Host '       Reads files that are already in Dropbox from iCloud Drive again, once per PC.'
+                Write-Host '   Q   Quick: names and sizes. Finds missing and half-copied files, not damaged ones.'
+                do { $kind = Read-Default 'F or Q' 'F' } until ($kind -in 'f', 'q')
+                $full = ($kind -eq 'f')
                 Write-Host 'How many files at once?' -ForegroundColor Cyan
                 Write-Host '   4   slow connection'
                 Write-Host '   8   good for most'
@@ -287,25 +349,56 @@
                 $extra = @()
                 if ($limit) { $extra = '--bwlimit', $limit }
                 Write-Host 'Keep the PC awake until this finishes.' -ForegroundColor Yellow
-                rclone copy $source $target --transfers $files --checkers 16 --retries 5 --retries-sleep 30s --low-level-retries 20 @skip @extra @logging
-                if ($LASTEXITCODE -eq 0) { Write-Host 'Copy finished. Now choose 3 to check it.' -ForegroundColor Green }
-                else { Write-Host 'Copy stopped with errors. Choose 2 again to continue.' -ForegroundColor Red }
-                Write-Host "Log: $log"
+
+                # Before: find files in Dropbox that don't match, and replace them
+                rclone lsf $target --max-depth 1 --log-file (Join-Path $logFolder 'before.log') | Out-Null
+                if ($LASTEXITCODE -eq 0) {
+                    Write-Host "`n--- 1 of 3: checking what is already in Dropbox ---" -ForegroundColor Cyan
+                    $before = Compare-Folders $from $to $full $logFolder
+                    Show-Comparison $before $full
+                    if ($before.failed) {
+                        Write-Host 'Stopped before copying, because the check did not finish. Choose 2 to try again.' -ForegroundColor Red
+                        continue
+                    }
+                    if ($before.different.Count) {
+                        Write-Host "Replacing $($before.different.Count) files that don't match..." -ForegroundColor Yellow
+                        Repair-Files $from $to $before.different $logFolder
+                    }
+                }
+                else { Write-Host "`nNothing in that Dropbox folder yet, so there is nothing to check first." }
+
+                # Copy. Reading through icloudcheck: records each file's fingerprint on the way
+                Write-Host "`n--- 2 of 3: copying ---" -ForegroundColor Cyan
+                rclone copy "icloudcheck:$from" $target --transfers $files --checkers 16 --retries 5 --retries-sleep 30s --low-level-retries 20 @skip @extra @logging
+                if ($LASTEXITCODE -ne 0) { Write-Host "Some files had errors. The next check shows which. Log: $log" -ForegroundColor Yellow }
+
+                # After: compare everything again, and try once more to fix what is wrong
+                Write-Host "`n--- 3 of 3: checking the result ---" -ForegroundColor Cyan
+                $after = Compare-Folders $from $to $full $logFolder
+                $wrong = @($after.different) + @($after.missing)
+                if (-not $after.failed -and $wrong.Count) {
+                    Write-Host "$($wrong.Count) files are not right yet. Copying them again..." -ForegroundColor Yellow
+                    Repair-Files $from $to $wrong $logFolder
+                    $after = Compare-Folders $from $to $full $logFolder
+                }
+                Show-Comparison $after $full
+                if ($after.ok -and $full) { Write-Host 'VERIFIED: every file in Dropbox has the same contents as in iCloud Drive.' -ForegroundColor Green }
+                elseif ($after.ok) { Write-Host 'OK: every file is there with the right size. Choose 4 to compare contents too.' -ForegroundColor Green }
+                else { Write-Host 'NOT OK: do not delete anything from iCloud Drive. Choose 2 to continue where it stopped.' -ForegroundColor Red }
             }
             else {
-                # An empty folder would always "match", so make sure there is something to compare
-                if (-not $size) { $size = Get-FolderSize $source }
-                # iCloud Drive gives no checksums, so the quick check can only compare sizes
-                $how = '--size-only'
-                if ($choice -eq '4') { $how = '--download' }
-                rclone check $source $target --one-way $how @skip @logging
-                if ($LASTEXITCODE -eq 0) { Write-Host 'OK: every file matches.' -ForegroundColor Green }
-                else { Write-Host 'NOT OK: files are missing or different. Do not delete anything from iCloud Drive.' -ForegroundColor Red }
-                Write-Host "Log: $log"
+                $full = ($choice -eq '4')
+                $result = Compare-Folders $from $to $full $logFolder
+                Show-Comparison $result $full
+                if ($result.ok -and $full) { Write-Host 'VERIFIED: every file in Dropbox has the same contents as in iCloud Drive.' -ForegroundColor Green }
+                elseif ($result.ok) { Write-Host 'OK: every file is there with the right size. Choose 4 to compare contents too.' -ForegroundColor Green }
+                else { Write-Host 'NOT OK: do not delete anything from iCloud Drive. Choose 2 to fix it.' -ForegroundColor Red }
             }
         }
     } catch {
         Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
         Read-Host 'Press Enter to close' | Out-Null
+    } finally {
+        Remove-Item Env:RCLONE_CONFIG_ICLOUDCHECK_* -ErrorAction SilentlyContinue
     }
 }
