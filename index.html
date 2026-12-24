@@ -24,6 +24,10 @@
   a:hover { color: #064a27; }
   code { display: block; margin-top: 4px; color: #63655f; font: 12px/1.5 ui-monospace, Consolas, Menlo, monospace;
          overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+  button.copy { margin-top: 6px; padding: 5px 12px; border: 1px solid #c9cac4; border-radius: 4px; background: #fff;
+                color: #0b6b3a; font: 600 12px/1.5 system-ui, sans-serif; cursor: pointer; }
+  button.copy:hover { background: #f3f7f4; border-color: #0b6b3a; }
+  button.copy:focus-visible { outline: 2px solid #0b6b3a; outline-offset: 2px; }
   p { color: #63655f; font-size: 13px; }
 </style>
 </head>
@@ -62,7 +66,34 @@
       </tbody>
     </table>
   </div>
-  <p>Click a name to download. Then right-click the file and choose Run with PowerShell.<br>Or, where a row has an <b>irm</b> line, paste it into a PowerShell window.</p>
+  <p>Click a name to download. Then right-click the file and choose Run with PowerShell.<br>Or, where a row has an <b>irm</b> line, press Copy and paste it into a PowerShell window.</p>
 </main>
+<script>
+  // Adds a Copy button under every command, so new rows get one by themselves.
+  document.querySelectorAll('td.desc code').forEach(function (code) {
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'copy';
+    button.textContent = 'Copy';
+    button.setAttribute('aria-live', 'polite');
+    var timer;
+    function show(text) {
+      button.textContent = text;
+      clearTimeout(timer);
+      timer = setTimeout(function () { button.textContent = 'Copy'; }, 2000);
+    }
+    button.addEventListener('click', async function () {
+      try {
+        await navigator.clipboard.writeText(code.textContent.trim());
+        show('Copied');
+      } catch (e) {
+        // Copying was blocked: select the command so it can be copied by hand
+        getSelection().selectAllChildren(code);
+        show('Selected, now copy');
+      }
+    });
+    code.after(button);
+  });
+</script>
 </body>
 </html>
