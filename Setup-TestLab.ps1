@@ -4,7 +4,7 @@
 
   HOW TO RUN: right-click this file > Run with PowerShell > choose 1 or 2 > click Yes.
 
-  Copied from https://github.com/komorebidev/test-lab#first-time-setup
+  Copied from https://github.com/tiramochi/test-lab#first-time-setup
   Change it there first, then copy it here.
 #>
 & {
